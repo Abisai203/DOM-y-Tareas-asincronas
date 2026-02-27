@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>The Persistence Tasker</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background: #f0f2f5;
+      display: flex;
+      justify-content: center;
+      padding: 40px 16px;
+      min-height: 100vh;
+    }
+
+    .container {
+      background: #fff;
+      border-radius: 12px;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+      padding: 32px;
+      width: 100%;
+      max-width: 540px;
+      height: fit-content;
+    }
+
+    h1 {
+      font-size: 1.6rem;
+      color: #1a1a2e;
+      margin-bottom: 6px;
+    }
+
+    .subtitle {
+      font-size: 0.85rem;
+      color: #888;
+      margin-bottom: 24px;
+    }
+
+    .input-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+
+    input[type="text"] {
+      flex: 1;
+      padding: 10px 14px;
+      border: 2px solid #ddd;
+      border-radius: 8px;
+      font-size: 1rem;
+      transition: border-color 0.2s;
+      outline: none;
+    }
+
+    input[type="text"]:focus {
+      border-color: #4f46e5;
+    }
+
+    button.add-btn {
+      padding: 10px 18px;
+      background: #4f46e5;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-size: 1rem;
+      cursor: pointer;
+      transition: background 0.2s;
+      white-space: nowrap;
+    }
+
+    button.add-btn:hover { background: #4338ca; }
+    button.add-btn:disabled { background: #a5b4fc; cursor: not-allowed; }
+
+    .status {
+      text-align: center;
+      padding: 16px;
+      color: #666;
+      font-size: 0.9rem;
+    }
+
+    .status.loading { color: #4f46e5; }
+    .status.error   { color: #dc2626; }
+
+    .task-list {
+      list-style: none;
+    }
+
+    .task-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      margin-bottom: 10px;
+      background: #fafafa;
+      transition: box-shadow 0.2s;
+    }
+
+    .task-item:hover { box-shadow: 0 2px 8px rgba(0,0,0,0.07); }
+
+    .task-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .task-title {
+      font-size: 0.95rem;
+      color: #1a1a2e;
+    }
+
+    .task-meta {
+      font-size: 0.75rem;
+      color: #aaa;
+    }
+
+    button.del-btn {
+      background: none;
+      border: 1px solid #fca5a5;
+      color: #dc2626;
+      border-radius: 6px;
+      padding: 5px 10px;
+      cursor: pointer;
+      font-size: 0.8rem;
+      transition: all 0.2s;
+      flex-shrink: 0;
+    }
+
+    button.del-btn:hover {
+      background: #dc2626;
+      color: #fff;
+    }
+
+    .empty {
+      text-align: center;
+      color: #bbb;
+      padding: 30px 0;
+      font-size: 0.9rem;
+    }
+
+    .badge {
+      display: inline-block;
+      background: #4f46e5;
+      color: #fff;
+      border-radius: 999px;
+      font-size: 0.7rem;
+      padding: 2px 8px;
+      margin-left: 8px;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body>
+
+<div id="app">
+  <div class="container">
+    <h1>The Persistence Tasker <span class="badge" v-if="tasks.length">{{ tasks.length }}</span></h1>
+    <p class="subtitle">Las tareas se guardan en el servidor y persisten al refrescar.</p>
+
+    <!-- Formulario para agregar tarea -->
+    <div class="input-row">
+      <input
+        type="text"
+        v-model="newTitle"
+        @keyup.enter="addTask"
+        placeholder="Escribe una nueva tarea..."
+        :disabled="loading"
+      />
+      <button class="add-btn" @click="addTask" :disabled="loading || !newTitle.trim()">
+        Agregar
+      </button>
+    </div>
+
+    <!-- Estado de carga -->
+    <div v-if="loading" class="status loading">⏳ Cargando...</div>
+
+    <!-- Error -->
+    <div v-if="error" class="status error">⚠️ {{ error }}</div>
+
+    <!-- Lista de tareas -->
+    <ul class="task-list" v-if="!loading">
+      <li
+        class="task-item"
+        v-for="task in tasks"
+        :key="task.id"
+      >
+        <div class="task-info">
+          <span class="task-title">{{ task.title }}</span>
+          <span class="task-meta">ID: {{ task.id }} · {{ formatDate(task.createdAt) }}</span>
+        </div>
+        <button class="del-btn" @click="deleteTask(task.id)">Eliminar</button>
+      </li>
+
+      <!-- Estado vacío -->
+      <li v-if="tasks.length === 0 && !error" class="empty">
+        📋 No hay tareas todavía. ¡Agrega una!
+      </li>
+    </ul>
+  </div>
+</div>
+
+<!-- Vue.js 3 via CDN -->
+<script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+<script>
+  const API_URL = 'http://localhost:3000/tasks';
+
+  const { createApp } = Vue;
+
+  createApp({
+    data() {
+      return {
+        tasks: [],
+        newTitle: '',
+        loading: false,
+        error: null,
+      };
+    },
+
+    // Fase B - Paso 3: Ciclo de vida onMounted para cargar datos iniciales
+    async mounted() {
+      await this.fetchTasks();
+    },
+
+    methods: {
+      // GET: Obtener todas las tareas del servidor
+      async fetchTasks() {
+        this.loading = true;
+        this.error = null;
+        try {
+          const res = await fetch(API_URL);
+          if (!res.ok) throw new Error('Error al obtener las tareas.');
+          this.tasks = await res.json();
+        } catch (err) {
+          this.error = err.message || 'No se pudo conectar con el servidor.';
+        } finally {
+          this.loading = false;
+        }
+      },
+
+      // POST: Enviar nueva tarea al servidor
+      async addTask() {
+        const title = this.newTitle.trim();
+        if (!title) return;
+
+        try {
+          const res = await fetch(API_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title }),
+          });
+
+          if (!res.ok) throw new Error('Error al agregar la tarea.');
+
+          const newTask = await res.json();
+          this.tasks.push(newTask); // Actualizar DOM sin recargar
+          this.newTitle = '';
+        } catch (err) {
+          this.error = err.message;
+        }
+      },
+
+      // DELETE: Eliminar tarea del servidor y del DOM
+      async deleteTask(id) {
+        try {
+          const res = await fetch(`${API_URL}/${id}`, { method: 'DELETE' });
+          if (!res.ok) throw new Error('Error al eliminar la tarea.');
+
+          // Remover del arreglo local inmediatamente
+          this.tasks = this.tasks.filter(t => t.id !== id);
+        } catch (err) {
+          this.error = err.message;
+        }
+      },
+
+      // Formatear fecha de creación
+      formatDate(iso) {
+        if (!iso) return '';
+        return new Date(iso).toLocaleString('es-MX', {
+          day: '2-digit', month: '2-digit', year: 'numeric',
+          hour: '2-digit', minute: '2-digit',
+        });
+      },
+    },
+  }).mount('#app');
+</script>
+
+</body>
+</html>
